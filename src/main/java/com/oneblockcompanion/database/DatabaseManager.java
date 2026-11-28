@@ -6,31 +6,29 @@ import java.io.File;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 public class DatabaseManager {
 
+    public enum State { STARTING, RUNNING, SHUTTING_DOWN, CLOSED }
+
     private final JavaPlugin plugin;
     private final String jdbcUrl;
     private final ExecutorService executor;
+    private final Object stateLock = new Object();
+
+    private volatile State state = State.STARTING;
     private Connection connection;
-    private volatile boolean isShuttingDown = false;
 
     public DatabaseManager(JavaPlugin plugin) {
         this.plugin = plugin;
         File dataFolder = plugin.getDataFolder();
-        if (!dataFolder.exists()) {
-            dataFolder.mkdirs();
-        }
+        if (!dataFolder.exists()) dataFolder.mkdirs();
         File dbFile = new File(dataFolder, "data.db");
-
-        // 使用 WAL 模式與 5000ms 的 busy_timeout 避免鎖定
         this.jdbcUrl = "jdbc:sqlite:" + dbFile.getAbsolutePath() + "?busy_timeout=5000";
 
-        // 單一執行緒池，保證 SQL 嚴格按照 FIFO 順序執行，避免競態
         this.executor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "OBC-Database-Worker");
             t.setDaemon(true);
@@ -38,58 +36,79 @@ public class DatabaseManager {
         });
     }
 
-    public void connect() throws SQLException {
-        if (connection != null && !connection.isClosed()) return;
-        connection = DriverManager.getConnection(jdbcUrl);
-
-        // 啟用 WAL 模式
-        try (var stmt = connection.createStatement()) {
-            stmt.execute("PRAGMA journal_mode=WAL;");
-            stmt.execute("PRAGMA synchronous=NORMAL;");
+    /**
+     * 非同步執行 SQL 任務，回傳 CompletableFuture 供呼叫端追蹤。
+     */
+    public <T> CompletableFuture<T> submitTask(Supplier<T> task) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        synchronized (stateLock) {
+            if (state != State.STARTING && state != State.RUNNING) {
+                future.completeExceptionally(new IllegalStateException("資料庫目前狀態不允許寫入: " + state));
+                return future;
+            }
+            try {
+                executor.execute(() -> {
+                    try {
+                        T result = task.get();
+                        future.complete(result);
+                    } catch (Throwable t) {
+                        plugin.getLogger().log(Level.SEVERE, "資料庫任務執行失敗", t);
+                        future.completeExceptionally(t);
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                future.completeExceptionally(e);
+            }
         }
+        return future;
     }
 
+    /**
+     * 取得連線（只應在工作執行緒中呼叫）。
+     */
     public Connection getConnection() throws SQLException {
         if (connection == null || connection.isClosed()) {
-            connect();
+            connection = DriverManager.getConnection(jdbcUrl);
+            try (var stmt = connection.createStatement()) {
+                stmt.execute("PRAGMA journal_mode=WAL;");
+                stmt.execute("PRAGMA synchronous=NORMAL;");
+            }
         }
         return connection;
     }
 
-    public void executeAsync(Runnable task) {
-        if (isShuttingDown) return;
-        executor.execute(() -> {
-            try {
-                task.run();
-            } catch (Exception e) {
-                plugin.getLogger().log(Level.SEVERE, "資料庫非同步任務執行失敗", e);
-            }
-        });
-    }
-
+    /**
+     * 安全關閉流程。
+     */
     public void shutdown() {
-        isShuttingDown = true;
-        plugin.getLogger().info("正在關閉資料庫執行緒池...");
+        synchronized (stateLock) {
+            if (state == State.SHUTTING_DOWN || state == State.CLOSED) return;
+            state = State.SHUTTING_DOWN;
+            executor.shutdown(); // 拒絕新任務，已排隊的繼續執行
+        }
 
-        executor.shutdown();
+        plugin.getLogger().info("正在等待資料庫任務完成...");
         try {
-            // 等待背景任務完成，最多等 10 秒
-            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-                plugin.getLogger().warning("資料庫任務超時未完成，強制關閉。");
-                executor.shutdownNow();
+            // 不呼叫 shutdownNow()，避免中斷 SQLite 寫入導致鎖定或資料庫損壞
+            // 設定 30 秒作為極端情況下的防護，通常 2~5 人的任務會在毫秒級完成
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                plugin.getLogger().severe("資料庫任務超時未完成，可能有資料遺失風險。");
             }
         } catch (InterruptedException e) {
+            plugin.getLogger().warning("等待資料庫關閉時被中斷。");
             Thread.currentThread().interrupt();
         }
 
-        // 安全關閉連線
-        try {
-            if (connection != null && !connection.isClosed()) {
-                connection.close();
-                plugin.getLogger().info("資料庫連線已安全關閉。");
+        synchronized (stateLock) {
+            state = State.CLOSED;
+            try {
+                if (connection != null && !connection.isClosed()) {
+                    connection.close();
+                    plugin.getLogger().info("資料庫連線已安全關閉。");
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "關閉資料庫連線失敗", e);
             }
-        } catch (SQLException e) {
-            plugin.getLogger().log(Level.SEVERE, "關閉資料庫連線時發生錯誤", e);
         }
     }
 }
