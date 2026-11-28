@@ -8,16 +8,18 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scoreboard.*;
 
-import java.util.HashSet;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 public final class StatusDisplayManager {
 
+    // === 替換原本的變數宣告 ===
     private final JavaPlugin plugin;
     private final IJAMinecraftAdapter adapter;
     private final Set<UUID> hiddenPlayers = new HashSet<>();
     private final long refreshIntervalTicks;
+
+    // 新增：備份玩家原本的計分板
+    private final Map<UUID, Scoreboard> originalBoards = new HashMap<>();
 
     public StatusDisplayManager(JavaPlugin plugin, IJAMinecraftAdapter adapter, long refreshIntervalTicks) {
         this.plugin = plugin;
@@ -38,34 +40,41 @@ public final class StatusDisplayManager {
     public boolean toggle(Player player) {
         UUID uuid = player.getUniqueId();
         if (hiddenPlayers.contains(uuid)) {
+            // 開啟側邊欄
             hiddenPlayers.remove(uuid);
             updateSidebar(player);
             return true;
         } else {
+            // 關閉側邊欄並還原原始計分板
             hiddenPlayers.add(uuid);
-            player.setScoreboard(Bukkit.getScoreboardManager().getNewScoreboard());
+            cleanup(player);
             return false;
         }
     }
 
     public void onPlayerQuit(Player player) {
         hiddenPlayers.remove(player.getUniqueId());
+        originalBoards.remove(player.getUniqueId()); // 防止記憶體洩漏
     }
 
     private void updateSidebar(Player player) {
         OneBlockStatus status = adapter.getStatus(player);
+        UUID uuid = player.getUniqueId();
 
         Scoreboard board = player.getScoreboard();
         Objective objective = board.getObjective("obc_sidebar");
 
-        // 第一次建立計分板與 Team (防止每 tick 重建導致閃爍)
+        // 第一次建立計分板與 Team
         if (objective == null) {
+            // 備份玩家當前的計分板
+            originalBoards.put(uuid, board);
+
+            // 建立新的計分板以避免干擾其他插件的 Sidebar
             board = Bukkit.getScoreboardManager().getNewScoreboard();
             objective = board.registerNewObjective("obc_sidebar", Criteria.DUMMY,
                     MessageUtil.color("&b&lOneBlock 狀態"));
             objective.setDisplaySlot(DisplaySlot.SIDEBAR);
 
-            // 建立 11 行隱形 Entry，並綁定 Team
             for (int i = 0; i <= 10; i++) {
                 String entry = "§" + Integer.toHexString(i);
                 objective.getScore(entry).setScore(15 - i);
@@ -95,7 +104,31 @@ public final class StatusDisplayManager {
         setLine(board, 6, "&7座標: " + coords);
         setLine(board, 7, "&7==================");
         setLine(board, 8, "&8/obc toggle 隱藏");
-        for (int i = 9; i <= 10; i++) setLine(board, i, ""); // 清空多餘行
+        for (int i = 9; i <= 10; i++) setLine(board, i, "");
+    }
+
+    /**
+     * 還原單一玩家的計分板。
+     */
+    private void cleanup(Player player) {
+        Scoreboard original = originalBoards.remove(player.getUniqueId());
+        if (original != null) {
+            player.setScoreboard(original);
+        } else {
+            // 如果沒有備份（理論上不該發生），退回主計分板
+            player.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+        }
+    }
+
+    /**
+     * 插件卸載或關閉時，還原所有線上玩家的計分板。
+     */
+    public void cleanupAll() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            cleanup(player);
+        }
+        originalBoards.clear();
+        hiddenPlayers.clear();
     }
 
     private void setLine(Scoreboard board, int lineIndex, String rawText) {

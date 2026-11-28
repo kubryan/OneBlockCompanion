@@ -42,6 +42,10 @@ public final class OneBlockCompanion extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        // 插件卸載時，還原所有線上玩家的計分板
+        if (displayManager != null) {
+            displayManager.cleanupAll();
+        }
         getLogger().info("OneBlockCompanion 已停用。");
     }
 

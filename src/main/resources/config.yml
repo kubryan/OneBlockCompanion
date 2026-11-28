@@ -10,4 +10,4 @@ marker:
 sidebar:
   enabled: true
   # 刷新頻率，2 ticks = 0.1 秒，達到零延遲感且不會造成伺服器負擔
-  refresh-interval-ticks: 2
+  refresh-interval-ticks: 10
