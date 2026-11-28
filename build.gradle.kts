@@ -14,6 +14,7 @@ repositories {
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:26.1.2.build.+")
+    compileOnly("org.xerial:sqlite-jdbc:3.45.1.0") // 新增此行
 }
 
 java {

@@ -4,10 +4,13 @@ main: com.oneblockcompanion.OneBlockCompanion
 description: Companion plugin for IJAMinecraft OneBlock datapack
 authors: [OneBlockCompanion]
 api-version: '26.1.2'
+# 新增以下 libraries
+libraries:
+  - org.xerial:sqlite-jdbc:3.45.1.0
 commands:
   obc:
     description: OneBlockCompanion main command
-    usage: /obc <status>
+    usage: /obc <status|toggle>
     permission: obc.use
     permission-message: You do not have permission to use this command.
 permissions:

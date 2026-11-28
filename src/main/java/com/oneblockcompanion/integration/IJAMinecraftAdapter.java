@@ -20,7 +20,6 @@ public final class IJAMinecraftAdapter {
     // 快取僅儲存全域模板（playerMined = -1）
     private OneBlockStatus cachedTemplate;
     private long cacheTimestamp;
-    private final long cacheTtlMs;
     private UUID cachedMarkerId;
 
     public IJAMinecraftAdapter(Logger logger, FileConfiguration config) {
