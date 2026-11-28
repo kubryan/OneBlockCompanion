@@ -2,14 +2,11 @@ package com.oneblockcompanion.utils;
 
 import com.oneblockcompanion.integration.IJAMinecraftAdapter;
 import com.oneblockcompanion.integration.OneBlockStatus;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
-import org.bukkit.scoreboard.Criteria;
-import org.bukkit.scoreboard.DisplaySlot;
-import org.bukkit.scoreboard.Objective;
-import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scoreboard.*;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -28,25 +25,16 @@ public final class StatusDisplayManager {
         this.refreshIntervalTicks = refreshIntervalTicks;
     }
 
-    /**
-     * 啟動定時任務，定期更新所有玩家的側邊欄。
-     */
     public void start() {
-        // 使用 runTaskTimer 每隔指定的 ticks 執行一次（例如 20 ticks = 1 秒）
+        // 初始延遲 1 tick，之後每 X ticks 執行 (預設 2 ticks = 0.1秒)
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
-                if (hiddenPlayers.contains(player.getUniqueId())) {
-                    continue;
-                }
+                if (hiddenPlayers.contains(player.getUniqueId())) continue;
                 updateSidebar(player);
             }
-        }, 20L, refreshIntervalTicks); // 延遲 1 秒後開始，之後每 X ticks 執行
+        }, 1L, refreshIntervalTicks);
     }
 
-    /**
-     * 切換玩家的側邊欄顯示狀態。
-     * @return true 表示現在顯示，false 表示現在隱藏
-     */
     public boolean toggle(Player player) {
         UUID uuid = player.getUniqueId();
         if (hiddenPlayers.contains(uuid)) {
@@ -55,15 +43,11 @@ public final class StatusDisplayManager {
             return true;
         } else {
             hiddenPlayers.add(uuid);
-            // 清除玩家的側邊欄
             player.setScoreboard(Bukkit.getScoreboardManager().getNewScoreboard());
             return false;
         }
     }
 
-    /**
-     * 玩家退出時清理狀態，避免記憶體洩漏。
-     */
     public void onPlayerQuit(Player player) {
         hiddenPlayers.remove(player.getUniqueId());
     }
@@ -71,46 +55,55 @@ public final class StatusDisplayManager {
     private void updateSidebar(Player player) {
         OneBlockStatus status = adapter.getStatus(player);
 
-        // 為玩家建立專屬的計分板，避免污染主計分板
         Scoreboard board = player.getScoreboard();
         Objective objective = board.getObjective("obc_sidebar");
 
-        // 如果玩家當前計分板沒有我們的 objective，則創建一個新的獨立計分板
+        // 第一次建立計分板與 Team (防止每 tick 重建導致閃爍)
         if (objective == null) {
             board = Bukkit.getScoreboardManager().getNewScoreboard();
             objective = board.registerNewObjective("obc_sidebar", Criteria.DUMMY,
                     MessageUtil.color("&b&lOneBlock 狀態"));
             objective.setDisplaySlot(DisplaySlot.SIDEBAR);
+
+            // 建立 11 行隱形 Entry，並綁定 Team
+            for (int i = 0; i <= 10; i++) {
+                String entry = "§" + Integer.toHexString(i);
+                objective.getScore(entry).setScore(15 - i);
+                Team team = board.registerNewTeam("obc_line" + i);
+                team.addEntry(entry);
+            }
             player.setScoreboard(board);
         }
 
-        // 清除舊的計分項（為了簡單起見，每次更新重建）
-        for (String entry : board.getEntries()) {
-            board.resetScores(entry);
-        }
-
         if (!status.isMarkerFound()) {
-            objective.getScore(MessageUtil.color("&c整合錯誤")).setScore(1);
-            objective.getScore(MessageUtil.color("&7找不到核心 Marker")).setScore(0);
+            setLine(board, 0, "&c整合錯誤");
+            setLine(board, 1, "&7找不到核心 Marker");
+            for (int i = 2; i <= 10; i++) setLine(board, i, "");
             return;
         }
 
-        // 準備顯示的文本（利用 ChatColor 讓不同行能獨立顯示）
         String phaseStr = formatPhase(status.getPhase());
         String upgradeStr = status.isUpgrading() ? "&e是 &7(" + status.getUpgradeSecondsLeft() + "s)" : "&a否";
-
-        // 注意：分數越高，在側邊欄越上面。我們從下往上設定。
-        objective.getScore(MessageUtil.color("&7==================")).setScore(9);
-        objective.getScore(MessageUtil.color("&f目前階段: &b" + phaseStr)).setScore(8);
-        objective.getScore(MessageUtil.color("&f計數器: &e" + (status.getCounter() >= 0 ? status.getCounter() : "?"))).setScore(7);
-        objective.getScore(MessageUtil.color("&f全服挖掘: &e" + (status.getAllMined() >= 0 ? status.getAllMined() : "?"))).setScore(6);
-        objective.getScore(MessageUtil.color("&f個人挖掘: &e" + (status.getPlayerMined() >= 0 ? status.getPlayerMined() : "?"))).setScore(5);
-        objective.getScore(MessageUtil.color("&f升級中: " + upgradeStr)).setScore(4);
-
         String coords = String.format("%.0f, %.0f, %.0f", status.getX(), status.getY(), status.getZ());
-        objective.getScore(MessageUtil.color("&7座標: " + coords)).setScore(3);
-        objective.getScore(MessageUtil.color("&7==================")).setScore(2);
-        objective.getScore(MessageUtil.color("&8/obc toggle 隱藏")).setScore(1);
+
+        setLine(board, 0, "&7==================");
+        setLine(board, 1, "&f目前階段: &b" + phaseStr);
+        setLine(board, 2, "&f計數器: &e" + (status.getCounter() >= 0 ? status.getCounter() : "?"));
+        setLine(board, 3, "&f全服挖掘: &e" + (status.getAllMined() >= 0 ? status.getAllMined() : "?"));
+        setLine(board, 4, "&f個人挖掘: &e" + (status.getPlayerMined() >= 0 ? status.getPlayerMined() : "?"));
+        setLine(board, 5, "&f升級中: " + upgradeStr);
+        setLine(board, 6, "&7座標: " + coords);
+        setLine(board, 7, "&7==================");
+        setLine(board, 8, "&8/obc toggle 隱藏");
+        for (int i = 9; i <= 10; i++) setLine(board, i, ""); // 清空多餘行
+    }
+
+    private void setLine(Scoreboard board, int lineIndex, String rawText) {
+        Team team = board.getTeam("obc_line" + lineIndex);
+        if (team != null) {
+            String colored = MessageUtil.color(rawText);
+            team.prefix(LegacyComponentSerializer.legacySection().deserialize(colored));
+        }
     }
 
     private String formatPhase(OneBlockStatus.Phase phase) {

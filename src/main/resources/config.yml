@@ -7,11 +7,7 @@ scoreboard:
 marker:
   tag: "ija-a4-block"
 
-# 數據快取時間（毫秒）
-cache-ttl-ms: 1000
-
-# 側邊欄顯示設定
 sidebar:
   enabled: true
-  # 刷新頻率，20 ticks = 1 秒
-  refresh-interval-ticks: 20
+  # 刷新頻率，2 ticks = 0.1 秒，達到零延遲感且不會造成伺服器負擔
+  refresh-interval-ticks: 2

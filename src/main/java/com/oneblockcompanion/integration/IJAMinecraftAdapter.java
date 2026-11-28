@@ -9,6 +9,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.scoreboard.Score;
 
 import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Logger;
 
 public final class IJAMinecraftAdapter {
@@ -20,36 +21,20 @@ public final class IJAMinecraftAdapter {
     private OneBlockStatus cachedTemplate;
     private long cacheTimestamp;
     private final long cacheTtlMs;
+    private UUID cachedMarkerId;
 
     public IJAMinecraftAdapter(Logger logger, FileConfiguration config) {
         this.logger = logger;
         this.config = config;
-        this.cacheTtlMs = config.getLong("cache-ttl-ms", 2000L);
     }
 
     public OneBlockStatus getStatus(Player player) {
-        long now = System.currentTimeMillis();
-
-        if (cachedTemplate != null && (now - cacheTimestamp) < cacheTtlMs) {
-            // 快取命中：基於模板即時注入當前玩家的個人挖掘數
-            return withPlayerData(cachedTemplate, player);
-        }
-
-        // 快取未命中：重新讀取全域資料，並建立不含個人資料的模板
-        OneBlockStatus full = readStatus(player);
-        OneBlockStatus template = copyWithoutPlayerData(full);
-
-        cachedTemplate = template;
-        cacheTimestamp = now;
-
-        return full;
+        return readStatus(player);
     }
 
     public OneBlockStatus refresh(Player player) {
-        OneBlockStatus full = readStatus(player);
-        cachedTemplate = copyWithoutPlayerData(full);
-        cacheTimestamp = System.currentTimeMillis();
-        return full;
+        cachedMarkerId = null; // 強制重新尋找 Marker
+        return readStatus(player);
     }
 
     /**
@@ -116,9 +101,10 @@ public final class IJAMinecraftAdapter {
 
     private OneBlockStatus doReadStatus(Player player) {
         String markerTag = config.getString("marker.tag", "ija-a4-block");
-        Marker marker = findMarker(markerTag);
+        Marker marker = getMarkerFast(markerTag);
 
         if (marker == null) {
+            cachedMarkerId = null;
             return OneBlockStatus.markerNotFound(
                     "找不到 OneBlock 核心 Marker（標籤: " + markerTag + "）。"
             );
@@ -174,6 +160,20 @@ public final class IJAMinecraftAdapter {
                 .upgradeSecondsLeft(safeUpgradeSec)
                 .error(errorMsg)
                 .build();
+    }
+
+    private Marker getMarkerFast(String tag) {
+        if (cachedMarkerId != null) {
+            Entity e = Bukkit.getEntity(cachedMarkerId);
+            if (e instanceof Marker marker && marker.isValid()) {
+                return marker;
+            }
+        }
+        Marker marker = findMarker(tag);
+        if (marker != null) {
+            cachedMarkerId = marker.getUniqueId();
+        }
+        return marker;
     }
 
     /**
