@@ -1,0 +1,19 @@
+name: OneBlockCompanion
+version: 1.0.0
+main: com.oneblockcompanion.OneBlockCompanion
+description: Companion plugin for IJAMinecraft OneBlock datapack
+authors: [OneBlockCompanion]
+api-version: '26.1.2'
+commands:
+  obc:
+    description: OneBlockCompanion main command
+    usage: /obc <status>
+    permission: obc.use
+    permission-message: You do not have permission to use this command.
+permissions:
+  obc.use:
+    description: Allows using /obc command
+    default: true
+  obc.status:
+    description: Allows using /obc status
+    default: true
