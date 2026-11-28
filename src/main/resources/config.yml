@@ -1,9 +1,4 @@
-# OneBlockCompanion - Phase 1 Configuration
-# 若原版計分板的虛擬條目名稱與下列預設值不同，請在此調整。
-
 scoreboard:
-  all-mined-entry: "all"
-  upgrade-seconds-entry: "seconds"
   user-mined-objective: "ija-a4-usermined"
   counter-objective: "ija-a4-counter"
   all-mined-objective: "ija-a4-allmined"
@@ -12,4 +7,11 @@ scoreboard:
 marker:
   tag: "ija-a4-block"
 
-cache-ttl-ms: 2000
+# 數據快取時間（毫秒）
+cache-ttl-ms: 1000
+
+# 側邊欄顯示設定
+sidebar:
+  enabled: true
+  # 刷新頻率，20 ticks = 1 秒
+  refresh-interval-ticks: 20
