@@ -12,6 +12,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.UUID;
@@ -28,25 +29,40 @@ public final class OneBlockCompanion extends JavaPlugin implements Listener {
         saveDefaultConfig();
         reloadConfig();
 
-        // 1. 實例化 Manager
         this.dbManager = new DatabaseManager(this);
         this.playerRepo = new PlayerDataRepository(dbManager);
         DatabaseInitializer initializer = new DatabaseInitializer(dbManager);
 
-        // 2. 發起非同步初始化
         initializer.initializeAsync().thenAccept(v -> {
-            // 初始化成功，切回主執行緒啟動其他功能
-            Bukkit.getScheduler().runTask(this, () -> {
-                setupFeatures();
-                getLogger().info("SQLite 資料庫已載入。");
-                getLogger().info("OneBlockCompanion (Phase 1) 已啟用。");
-            });
+            // 確保插件在非同步期間沒有被停用
+            if (!isEnabled()) {
+                dbManager.shutdown();
+                return;
+            }
+            try {
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (!isEnabled()) return;
+                    setupFeatures();
+                    getLogger().info("SQLite 資料庫已載入，OneBlockCompanion 已啟用。");
+                });
+            } catch (IllegalPluginAccessException e) {
+                // 插件在檢查 isEnabled 後、呼叫排程前剛好被停用
+                dbManager.shutdown();
+            }
         }).exceptionally(ex -> {
-            // 初始化失敗，切回主執行緒卸載插件
-            Bukkit.getScheduler().runTask(this, () -> {
-                getLogger().severe("無法初始化資料庫: " + ex.getMessage());
-                getServer().getPluginManager().disablePlugin(this);
-            });
+            if (!isEnabled()) {
+                dbManager.shutdown();
+                return null;
+            }
+            try {
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (!isEnabled()) return;
+                    getLogger().severe("無法初始化資料庫: " + ex.getMessage());
+                    getServer().getPluginManager().disablePlugin(this);
+                });
+            } catch (IllegalPluginAccessException e) {
+                // 插件已被停用，無需再處理
+            }
             return null;
         });
     }

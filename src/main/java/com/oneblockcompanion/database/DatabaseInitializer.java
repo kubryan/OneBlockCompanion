@@ -28,9 +28,9 @@ public class DatabaseInitializer {
             try (var conn = dbManager.getConnection();
                  var stmt = conn.prepareStatement(sql)) {
                 stmt.execute();
+                dbManager.setRunning(); // 初始化成功，標記為 RUNNING
                 return null;
             } catch (java.sql.SQLException e) {
-                // 包裝為 RuntimeException 以通過 Supplier 介面，交由 DatabaseManager 捕捉
                 throw new RuntimeException("初始化資料表失敗", e);
             }
         });

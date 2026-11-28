@@ -37,6 +37,17 @@ public class DatabaseManager {
     }
 
     /**
+     * 初始化完成後呼叫，將狀態轉為 RUNNING。
+     */
+    public void setRunning() {
+        synchronized (stateLock) {
+            if (state == State.STARTING) {
+                state = State.RUNNING;
+            }
+        }
+    }
+
+    /**
      * 非同步執行 SQL 任務，回傳 CompletableFuture 供呼叫端追蹤。
      */
     public <T> CompletableFuture<T> submitTask(Supplier<T> task) {
@@ -88,19 +99,23 @@ public class DatabaseManager {
         }
 
         plugin.getLogger().info("正在等待資料庫任務完成...");
+        boolean terminated = false;
         try {
-            // 不呼叫 shutdownNow()，避免中斷 SQLite 寫入導致鎖定或資料庫損壞
-            // 設定 30 秒作為極端情況下的防護，通常 2~5 人的任務會在毫秒級完成
-            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
-                plugin.getLogger().severe("資料庫任務超時未完成，可能有資料遺失風險。");
-            }
+            terminated = executor.awaitTermination(30, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            plugin.getLogger().warning("等待資料庫關閉時被中斷。");
+            plugin.getLogger().warning("等待資料庫關閉時被中斷，為了防止資料損壞，不關閉資料庫連線。");
             Thread.currentThread().interrupt();
         }
 
+        if (!terminated) {
+            plugin.getLogger().severe("資料庫任務超時未完成！為了防止資料損壞，不強制關閉資料庫連線。");
+            synchronized (stateLock) {
+                state = State.CLOSED; // 拒絕未來任何操作，但保留 Connection 讓背景執行緒跑完
+            }
+            return; // 直接返回，不關閉 Connection
+        }
+
         synchronized (stateLock) {
-            state = State.CLOSED;
             try {
                 if (connection != null && !connection.isClosed()) {
                     connection.close();
@@ -108,6 +123,9 @@ public class DatabaseManager {
                 }
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "關閉資料庫連線失敗", e);
+            } finally {
+                state = State.CLOSED;
+                connection = null;
             }
         }
     }
